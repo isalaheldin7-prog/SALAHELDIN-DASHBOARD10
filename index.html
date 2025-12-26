@@ -1,0 +1,191 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>SALAHELDIN | TradeZella Dashboard</title>
+<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+<style>
+:root {
+    --bg:#09090b; --card:#121214; --p:#8b5cf6; --g:#10b981; --r:#ef4444;
+    --t:#ffffff; --tm:#71717a; --brd:#27272a;
+}
+body { background:var(--bg); color:var(--t); font-family:sans-serif; margin:0; padding:15px; }
+
+/* Header */
+.top-bar { display:flex; justify-content:space-between; align-items:center; margin-bottom:20px; }
+.top-bar h2 { margin:0; }
+.btn-add, .btn-view { background:var(--p); color:white; border:none; padding:10px 15px; border-radius:8px; cursor:pointer; margin-left:5px; }
+
+/* Stats Grid */
+.stats { display:grid; grid-template-columns:repeat(auto-fit,minmax(180px,1fr)); gap:12px; margin-bottom:20px; }
+.s-card { background:var(--card); border:1px solid var(--brd); padding:15px; border-radius:12px; }
+.s-card span { font-size:12px; color:var(--tm); display:block; }
+.s-card b { font-size:20px; margin-top:5px; display:block; }
+
+/* Calendar */
+.cal-box { background:var(--card); border:1px solid var(--brd); padding:15px; border-radius:12px; margin-bottom:20px; }
+.cal-grid { display:grid; grid-template-columns:repeat(7,1fr); gap:5px; margin-top:10px; }
+.day { aspect-ratio:1; border:1px solid var(--brd); border-radius:4px; display:flex; justify-content:center; align-items:center; font-size:12px; cursor:pointer; transition:background 0.3s; }
+.day.profit { background:var(--g); }
+.day.loss { background:var(--r); }
+.day.tie { background:var(--tm); color:#000; }
+.day:hover { opacity:0.8; }
+
+/* Chart */
+.chart-box { background:var(--card); border:1px solid var(--brd); padding:15px; border-radius:12px; margin-bottom:20px; }
+
+/* Trades table */
+.trades-box { background:var(--card); border:1px solid var(--brd); padding:15px; border-radius:12px; margin-bottom:20px; }
+.trades-box table { width:100%; border-collapse:collapse; }
+.trades-box th, .trades-box td { padding:8px; text-align:center; border-bottom:1px solid var(--brd); }
+.trades-box th { color:var(--p); }
+
+</style>
+</head>
+<body>
+
+<div class="top-bar">
+    <h2>لوحة تحكم التداول</h2>
+    <div>
+        <button class="btn-add" onclick="addTrade()">أضف صفقة</button>
+        <button class="btn-view" onclick="toggleView()">تغيير العرض</button>
+    </div>
+</div>
+
+<!-- القسم العلوي: الإحصائيات -->
+<div class="stats">
+    <div class="s-card"><span>صافي الربح والخسارة</span><b id="netProfit">0</b></div>
+    <div class="s-card"><span>رصيد الحساب</span><b id="balance">0</b></div>
+    <div class="s-card"><span>نسبة نجاح الصفقات</span><b id="winRate">0%</b></div>
+    <div class="s-card"><span>عامل الربح</span><b id="profitFactor">0</b></div>
+    <div class="s-card"><span>نسبة الربح اليومي</span><b id="dailyWinRate">0%</b></div>
+    <div class="s-card"><span>متوسط الربح/الخسارة</span><b id="avgPL">0</b></div>
+    <div class="s-card"><span>سلسلة الانتصارات</span><b id="streak">0</b></div>
+    <div class="s-card"><span>الحد الأقصى للسحب</span><b id="maxDrawdown">0</b></div>
+</div>
+
+<!-- القسم السفلي: التقويم والرسم البياني -->
+<div class="cal-box">
+    <h3>التقويم اليومي</h3>
+    <div class="cal-grid" id="calendar"></div>
+</div>
+
+<div class="chart-box">
+    <canvas id="profitChart"></canvas>
+</div>
+
+<div class="trades-box">
+    <h3>الصفقات الأخيرة</h3>
+    <table id="tradesTable">
+        <thead>
+            <tr><th>التاريخ</th><th>نوع الصفقة</th><th>الربح/الخسارة</th></tr>
+        </thead>
+        <tbody></tbody>
+    </table>
+</div>
+
+<script>
+// البيانات الافتراضية
+let trades = [];
+let viewMode = 'dollar'; // dollar, percent, privacy
+
+function updateStats() {
+    let net=0, wins=0, streak=0, maxStreak=0, profit=0, loss=0;
+    trades.forEach(t=>{
+        net += t.amount;
+        if(t.amount>0){ wins++; streak++; profit+=t.amount; if(streak>maxStreak) maxStreak=streak; } 
+        else { streak=0; loss+=Math.abs(t.amount); }
+    });
+    document.getElementById('netProfit').textContent = viewMode==='privacy'? '***' : net.toFixed(2);
+    document.getElementById('balance').textContent = viewMode==='privacy'? '***' : net.toFixed(2);
+    document.getElementById('winRate').textContent = trades.length? ((wins/trades.length)*100).toFixed(1)+'%':'0%';
+    document.getElementById('profitFactor').textContent = loss? (profit/loss).toFixed(2) : profit.toFixed(2);
+    document.getElementById('streak').textContent = maxStreak;
+    document.getElementById('dailyWinRate').textContent = trades.length? ((wins/trades.length)*100).toFixed(1)+'%':'0%';
+    document.getElementById('avgPL').textContent = trades.length? (net/trades.length).toFixed(2):0;
+    document.getElementById('maxDrawdown').textContent = trades.length? Math.min(...trades.map(t=>t.amount)).toFixed(2):0;
+}
+
+// توليد التقويم
+const calendar = document.getElementById('calendar');
+for(let i=1;i<=30;i++){
+    const day = document.createElement('div'); day.classList.add('day'); day.textContent=i;
+    calendar.appendChild(day);
+}
+
+// إضافة صفقة
+function addTrade(){
+    const amount = parseFloat(prompt("أدخل الربح/الخسارة (مثال: 50 أو -30):"));
+    if(isNaN(amount)) return;
+    const type = amount>0? 'ربح':'خسارة';
+    const date = new Date().toLocaleDateString('ar-EG');
+    trades.push({amount,type,date});
+    updateStats();
+    updateCalendar();
+    updateTradesTable();
+}
+
+// تحديث التقويم بالألوان
+function updateCalendar(){
+    const days = calendar.querySelectorAll('.day');
+    trades.forEach((t,i)=>{
+        const dayIndex = i % 30;
+        days[dayIndex].classList.remove('profit','loss','tie');
+        if(t.amount>0) days[dayIndex].classList.add('profit');
+        else if(t.amount<0) days[dayIndex].classList.add('loss');
+        else days[dayIndex].classList.add('tie');
+    });
+}
+
+// تحديث جدول الصفقات
+function updateTradesTable(){
+    const tbody = document.getElementById('tradesTable').querySelector('tbody');
+    tbody.innerHTML = '';
+    trades.slice(-10).reverse().forEach(t=>{
+        const row = document.createElement('tr');
+        row.innerHTML = `<td>${t.date}</td><td>${t.type}</td><td>${viewMode==='privacy'? '***' : t.amount}</td>`;
+        tbody.appendChild(row);
+    });
+}
+
+// الرسم البياني للأرباح والخسائر
+const ctx = document.getElementById('profitChart').getContext('2d');
+let chart = new Chart(ctx,{
+    type:'bar',
+    data: { labels: [], datasets:[{label:'الربح/الخسارة', data:[], backgroundColor:[]}] },
+    options:{
+        responsive:true,
+        plugins:{legend:{labels:{color:'#fff'}}},
+        scales:{ x:{ticks:{color:'#fff'}, grid:{color:'#27272a'}}, y:{ticks:{color:'#fff'}, grid:{color:'#27272a'}} }
+    }
+});
+
+function updateChart(){
+    chart.data.labels = trades.map((t,i)=>i+1);
+    chart.data.datasets[0].data = trades.map(t=>t.amount);
+    chart.data.datasets[0].backgroundColor = trades.map(t=>t.amount>0? 'rgba(16,185,129,0.7)':'rgba(239,68,68,0.7)');
+    chart.update();
+}
+
+// التبديل بين طرق العرض
+function toggleView(){
+    if(viewMode==='dollar') viewMode='percent';
+    else if(viewMode==='percent') viewMode='privacy';
+    else viewMode='dollar';
+    updateStats(); updateTradesTable();
+}
+
+// تحديث كل شيء عند إضافة صفقة
+function refreshAll(){
+    updateStats(); updateCalendar(); updateTradesTable(); updateChart();
+}
+
+// ربط الإضافة
+const originalAddTrade = addTrade;
+addTrade = function(){ originalAddTrade(); refreshAll(); }
+
+</script>
+
+</body>
+</html>
